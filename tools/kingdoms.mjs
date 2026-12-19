@@ -50,10 +50,10 @@ const P = loadSzs('SystemData/GraphicsPreset.szs');
 const LM = loadSzs('SystemData/LightMapList.szs');
 
 const rad = d => d * Math.PI / 180;
-function lightMap(name) {
+function lightMap(name, quiet) {
   if (!name) return null;
   const f = LM[name + '.byml'];
-  if (!f) { console.warn('  light map missing:', name); return null; }
+  if (!f) { if (!quiet) console.warn('  light map missing:', name); return null; }
   const a = parseByml(f).LightArray, h = a[0];
   return {
     name,
@@ -116,6 +116,9 @@ for (const [w, en] of KINGDOMS) {
         toeStrength: h.ToeStrength, toeNumerator: h.ToeNumerator, toeDenominator: h.ToeDenominator,
       },
       player: lightMap(player.MapName), sphere: lightMap(player.SphereMapName), metal: lightMap(metal.MapName),
+      // every material light category (scenery materials pick one through their actor's InitMaterialLight.byml)
+      cats: Object.fromEntries(y.MaterialLight.MaterialLightCategory.filter(c => c.CategoryName).map(c => [c.CategoryName, { map: lightMap(c.MapName, true), sphere: lightMap(c.SphereMapName, true) }])),
+      skyModel: y.Sky?.Name || null, // ObjectData/<name>.szs: the sky dome the stage draws
       cube, sky,
     };
     seen.set(key, v); variants.push(v);

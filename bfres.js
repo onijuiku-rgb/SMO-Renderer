@@ -210,10 +210,12 @@ function parseFmat(r, o, dictName) {
   });
   // float shader parameters (type 12..15 = float..float4)
   const pa = r.u64(o + 0x58), data = r.u64(o + 0x68);
-  mt.params = {};
+  mt.params = {}; mt.texSrt = {};
   r.dict(r.u64(o + 0x60)).forEach((name, i) => {
     const e = pa + i * 0x20, type = r.b(e + 16), off = r.u16(e + 18);
     if (type >= 12 && type <= 15) mt.params[name] = Array.from({ length: type - 11 }, (_, k) => r.f32(data + off + k * 4));
+    // texture SRT (tex_mtx0..): u32 mode, scale x/y, rotation (radians), translation x/y
+    else if (type === 30) { const d = data + off; mt.texSrt[name] = { mode: r.u32(d), s: [r.f32(d + 4), r.f32(d + 8)], r: r.f32(d + 12), t: [r.f32(d + 16), r.f32(d + 20)] }; }
   });
   // shader options (enable_alphamask, enable_base_color_mul_color...)
   const sa = r.u64(o + 0x28);
