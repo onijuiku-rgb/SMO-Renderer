@@ -1,0 +1,364 @@
+[
+ {
+  "kingdom": "Cap Kingdom",
+  "stage": "CapWorldHomeStage",
+  "variants": [
+   {
+    "id": "Cap",
+    "label": "full moon",
+    "scenarios": [
+     1,
+     2,
+     3,
+     5,
+     6
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Cascade Kingdom",
+  "stage": "WaterfallWorldHomeStage",
+  "variants": [
+   {
+    "id": "Waterfall",
+    "label": "clear sky",
+    "scenarios": [
+     1,
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Sand Kingdom",
+  "stage": "SandWorldHomeStage",
+  "variants": [
+   {
+    "id": "Sand",
+    "label": "backlit, day",
+    "scenarios": [
+     1
+    ]
+   },
+   {
+    "id": "Sand-2",
+    "label": "night",
+    "scenarios": [
+     2
+    ]
+   },
+   {
+    "id": "Sand-3",
+    "label": "backlit, day",
+    "scenarios": [
+     3,
+     4,
+     5
+    ]
+   },
+   {
+    "id": "Sand-4",
+    "label": "night",
+    "scenarios": [
+     6,
+     7,
+     10
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Lake Kingdom",
+  "stage": "LakeWorldHomeStage",
+  "variants": [
+   {
+    "id": "Lake",
+    "label": "night",
+    "scenarios": [
+     1
+    ]
+   },
+   {
+    "id": "Lake-2",
+    "label": "day",
+    "scenarios": [
+     2,
+     3,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Wooded Kingdom",
+  "stage": "ForestWorldHomeStage",
+  "variants": [
+   {
+    "id": "Forest",
+    "label": "clear sky",
+    "scenarios": [
+     1
+    ]
+   },
+   {
+    "id": "Forest-2",
+    "label": "cloudy",
+    "scenarios": [
+     2,
+     6,
+     7
+    ]
+   },
+   {
+    "id": "Forest-3",
+    "label": "flowers in bloom, clear sky",
+    "scenarios": [
+     3,
+     4,
+     5
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Cloud Kingdom",
+  "stage": "CloudWorldHomeStage",
+  "variants": [
+   {
+    "id": "Cloud",
+    "label": "day",
+    "scenarios": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Lost Kingdom",
+  "stage": "ClashWorldHomeStage",
+  "variants": [
+   {
+    "id": "Clash",
+    "label": "night",
+    "scenarios": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Metro Kingdom",
+  "stage": "CityWorldHomeStage",
+  "variants": [
+   {
+    "id": "City",
+    "label": "night",
+    "scenarios": [
+     1,
+     9
+    ]
+   },
+   {
+    "id": "City-2",
+    "label": "clear sky",
+    "scenarios": [
+     2,
+     4,
+     5,
+     8,
+     10,
+     12
+    ]
+   },
+   {
+    "id": "City-3",
+    "label": "bright, night",
+    "scenarios": [
+     3,
+     7,
+     11
+    ]
+   },
+   {
+    "id": "City-4",
+    "label": "rain, day",
+    "scenarios": [
+     6
+    ]
+   },
+   {
+    "id": "City-5",
+    "label": "clear sky",
+    "scenarios": [
+     13
+    ]
+   },
+   {
+    "id": "City-6",
+    "label": "festival, night",
+    "scenarios": [
+     14
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Snow Kingdom",
+  "stage": "SnowWorldHomeStage",
+  "variants": [
+   {
+    "id": "Snow",
+    "label": "fog, cloudy",
+    "scenarios": [
+     1,
+     5,
+     6
+    ]
+   },
+   {
+    "id": "Snow-2",
+    "label": "clear sky",
+    "scenarios": [
+     2,
+     3,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Seaside Kingdom",
+  "stage": "SeaWorldHomeStage",
+  "variants": [
+   {
+    "id": "Sea",
+    "label": "clear sky",
+    "scenarios": [
+     1
+    ]
+   },
+   {
+    "id": "Sea-2",
+    "label": "sunset",
+    "scenarios": [
+     2,
+     3,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Luncheon Kingdom",
+  "stage": "LavaWorldHomeStage",
+  "variants": [
+   {
+    "id": "Lava",
+    "label": "before eruption",
+    "scenarios": [
+     1,
+     8
+    ]
+   },
+   {
+    "id": "Lava-2",
+    "label": "erupting",
+    "scenarios": [
+     2,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Ruined Kingdom",
+  "stage": "BossRaidWorldHomeStage",
+  "variants": [
+   {
+    "id": "BossRaid",
+    "label": "default",
+    "scenarios": [
+     1,
+     3,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Bowser's Kingdom",
+  "stage": "SkyWorldHomeStage",
+  "variants": [
+   {
+    "id": "Sky",
+    "label": "night",
+    "scenarios": [
+     1,
+     2
+    ]
+   },
+   {
+    "id": "Sky-2",
+    "label": "post-game, night",
+    "scenarios": [
+     3,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Moon Kingdom",
+  "stage": "MoonWorldHomeStage",
+  "variants": [
+   {
+    "id": "Moon",
+    "label": "backlit",
+    "scenarios": [
+     1,
+     2
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Mushroom Kingdom",
+  "stage": "PeachWorldHomeStage",
+  "variants": [
+   {
+    "id": "Peach",
+    "label": "default",
+    "scenarios": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Dark Side",
+  "stage": "Special1WorldHomeStage",
+  "variants": [
+   {
+    "id": "Special1",
+    "label": "default",
+    "scenarios": [
+     1
+    ]
+   }
+  ]
+ },
+ {
+  "kingdom": "Darker Side",
+  "stage": "Special2WorldHomeStage",
+  "variants": [
+   {
+    "id": "Special2",
+    "label": "default",
+    "scenarios": [
+     1
+    ]
+   }
+  ]
+ }
+]

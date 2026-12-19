@@ -34,7 +34,8 @@ export function parseBntx(u8) {
     };
     const mp = u64(t + 0x70);
     for (let m = 0; m < tex.mipCount; m++) tex.mipOffsets.push(u64(mp + m * 8));
-    tex.decode = (mip = 0) => decodeTexture(u8, tex, mip);
+    tex.decode = (mip = 0, layer = 0) => decodeTexture(u8, tex, mip, layer);
+    tex.linear = (mip = 0, layer = 0) => linearData(u8, tex, mip, layer).lin; // deswizzled blocks (BC) or texels (raw), row-major
     out.push(tex);
   }
   return out;
@@ -57,21 +58,28 @@ function deswizzle(src, start, wB, hB, bpp, blockHeight) {
   return out;
 }
 
-function decodeTexture(u8, tex, mip) {
+// array layers (cube faces) follow each other, each holding its own mip chain: layer stride = imageSize / arrayCount
+function linearData(u8, tex, mip, layer) {
   const info = FORMATS[tex.format];
   if (!info) throw new Error('unknown texture format 0x' + tex.format.toString(16) + ' (' + tex.name + ')');
   const kind = info[1], bpp = info[2];
-  if (kind === 'bc6' || kind === 'bc7') throw new Error(info[0] + ' decoding not implemented (' + tex.name + ')');
   const w = Math.max(1, tex.width >> mip), h = Math.max(1, tex.height >> mip);
   const bc = kind !== 'raw';
   const wB = bc ? Math.ceil(w / 4) : w, hB = bc ? Math.ceil(h / 4) : h;
-  const start = tex.mipOffsets[mip];
+  const start = tex.mipOffsets[mip] + layer * (tex.imageSize / Math.max(1, tex.arrayCount));
   // block height: from the header for mip0; for smaller mips shrink it to fit the surface (as the GPU does)
   let bh = 1 << tex.blockHeightLog2;
   if (mip > 0) { bh = Math.max(1, Math.min(bh, 1 << Math.ceil(Math.log2(Math.max(1, hB / 8))))); }
   const lin = tex.tileMode === 1
     ? (() => { const p = Math.ceil(wB * bpp / 32) * 32, o = new Uint8Array(wB * hB * bpp); for (let y = 0; y < hB; y++) o.set(u8.subarray(start + y * p, start + y * p + wB * bpp), y * wB * bpp); return o; })()
     : deswizzle(u8, start, wB, hB, bpp, bh);
+  return { lin, kind, bpp, w, h, wB, hB };
+}
+
+function decodeTexture(u8, tex, mip, layer = 0) {
+  const info = FORMATS[tex.format];
+  if (info && (info[1] === 'bc6' || info[1] === 'bc7')) throw new Error(info[0] + ' decoding not implemented (' + tex.name + ')');
+  const { lin, kind, bpp, w, h, wB, hB } = linearData(u8, tex, mip, layer);
   const rgba = new Uint8Array(w * h * 4);
   if (kind === 'raw') {
     for (let i = 0; i < w * h; i++) {

@@ -375,6 +375,9 @@ details.adv select{margin-top:6px}
       </section>
       <section><h2>Lighting</h2>
         <div class="row"><label for="look">Preset</label><select id="look" style="width:170px"><option value="exact" selected>Game shader math (exact)</option><option value="game">Game screenshot match</option><option value="odyssey">Odyssey (soft, bright)</option><option value="studio">Studio (original)</option></select></div>
+        <div class="row" id="kRow" style="display:none"><label for="kingdom">Kingdom</label><select id="kingdom" style="width:170px"><option value="">None (viewer lights)</option></select></div>
+        <div class="row" id="kBgRow" style="display:none"><label for="kbg">Background</label><select id="kbg" style="width:170px"><option value="cube">Kingdom cube map</option><option value="sky">Sky only</option><option value="none">Viewer colour</option></select></div>
+        <div id="kInfo" style="display:none;font-size:12px;opacity:.75;margin:-2px 0 8px"></div>
         <div class="row"><label for="exp">Brightness</label><input type="range" id="exp" min="0.2" max="2.5" step="0.05" value="1.05"></div>
         <details id="lcp" class="adv"><summary>Light controls</summary><div id="lc"></div><button class="btn" id="lreset" style="width:100%;margin-top:10px">Reset lights to preset</button></details>
       </section>
@@ -1112,7 +1115,46 @@ const RIM={col:{value:new THREE.Color(0xcfeaff)},k:{value:0},S:{value:1}},GR={k:
 // ---- "Game shader math" look: the directional-light BRDF and tone curve of the game's own shaders
 //      (ShaderData: alLightingFunction.glsl / alDeferredShading.glsl / alHdrCompose.glsl), ported 1:1.
 //      TM holds the constants that live in the game's runtime parameters, not in the shader files.
-const TM={mode:{value:0},exp:{value:1.3},base:{value:Math.E},minR:{value:0},rimW:{value:1},rimP:{value:3}};
+const TM={mode:{value:0},exp:{value:1.3},base:{value:Math.E},minR:{value:0},rimW:{value:1},rimP:{value:3},
+ toe:{value:new THREE.Vector4(1,0,0,1)},sho:{value:new THREE.Vector4(1,0,0,1)},cross:{value:1},pow:{value:new THREE.Vector3(1,1,1)}};
+// ---- Kingdom lighting (tools/kingdoms.mjs writes kingdoms/): the tone curves of the game's alHdrCompose.glsl.
+//      tmMode 3 = S-curve (ToneMapType 8: Mike Day's toe/shoulder curve, coefficients from HdrCompose's Toe/Sholuder/CrossOver/Black/WhitePoint),
+//      4 = POW (type 6: 1 - exp(-uToneMapPowBase * x)), 5 = EXPOSURE (type 1: 1 - exp(-x)), 6 = LINEAR (type 0).
+const KTONE='uniform vec4 tmToe;\nuniform vec4 tmSho;\nuniform float tmCross;\nuniform vec3 tmPow;\n'+
+ 'float kSCurve( float x ) { vec4 c = ( x < tmCross ) ? tmToe : tmSho; vec2 f = c.xy * x + c.zw; return clamp( f.x / f.y, 0.0, 1.0 ); }\n'+
+ 'vec3 kGameTone( vec3 c, float mode ) {\n if ( mode < 3.5 ) return vec3( kSCurve( c.r ), kSCurve( c.g ), kSCurve( c.b ) );\n if ( mode < 4.5 ) return vec3( 1.0 ) - exp( -tmPow * c );\n if ( mode < 5.5 ) return vec3( 1.0 ) - exp( -c );\n return clamp( c, 0.0, 1.0 ); }\n';
+// light map / sphere map lights: up to 16 each (the game allows 32; no home stage uses more than 15)
+const K={on:false,data:null,bg:'cube',room:null,cache:{},list:null,dir:'kingdoms/'};
+const KU={cube:{value:null},cubeK:{value:1},lmK:{value:1},sphK:{value:1},mips:{value:6},
+ ld:{value:Array.from({length:16},()=>new THREE.Vector4())},lc:{value:Array.from({length:16},()=>new THREE.Vector3())},ln:{value:0},
+ sd:{value:Array.from({length:16},()=>new THREE.Vector4())},sc:{value:Array.from({length:16},()=>new THREE.Vector3())},sn:{value:0},
+ rim:{value:new THREE.Vector3()},rimPW:{value:new THREE.Vector2(2,1)}};
+// The game's light map (ShaderData alLightMap.szs, alLightMap.sharc), evaluated per pixel instead of baked into a cube:
+// every light is a GGX lobe at the looked-up roughness, its half vector turned by LightScale (calcHalfVec), N.L weighted.
+// Cube light map: world space, the "view" is the looked-up direction itself (v = -n). Sphere map: camera space, v = (0,0,-1), plus the rim term.
+// What Mario's material does with it (enable_material_light / enable_material_sphere_light) is compiled into alRenderMaterial.bfsha,
+// so the mixing below is an assumption: diffuse = maps at roughness 1, specular = maps at the material's roughness, cube map mip = 5 * roughness.
+const KPATCH=sh=>{if(!sh.fragmentShader.includes('#include <lights_fragment_maps>'))return;
+ Object.assign(sh.uniforms,{kCube:KU.cube,kCubeK:KU.cubeK,kLmK:KU.lmK,kSphK:KU.sphK,kCubeMips:KU.mips,kLd:KU.ld,kLc:KU.lc,kLn:KU.ln,kSd:KU.sd,kSc:KU.sc,kSn:KU.sn,kRim:KU.rim,kRimPW:KU.rimPW});
+ sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n#ifdef GAME_ENV\n'+
+ 'uniform samplerCube kCube;\nuniform float kCubeK;\nuniform float kLmK;\nuniform float kSphK;\nuniform float kCubeMips;\n'+
+ 'uniform vec4 kLd[16];\nuniform vec3 kLc[16];\nuniform int kLn;\nuniform vec4 kSd[16];\nuniform vec3 kSc[16];\nuniform int kSn;\nuniform vec3 kRim;\nuniform vec2 kRimPW;\n'+
+ // alMathUtil.glsl: QMul(vec4, vec3), QMulRetV, QRotVec
+ 'vec4 kQMul( vec4 q, vec3 v ) { return vec4( q.y*v.z - q.z*v.y + q.w*v.x, -q.x*v.z + q.z*v.x + q.w*v.y, q.x*v.y - q.y*v.x + q.w*v.z, -q.x*v.x - q.y*v.y - q.z*v.z ); }\n'+
+ 'vec3 kQMulRetV( vec4 a, vec4 b ) { return vec3( a.x*b.w + a.y*b.z - a.z*b.y + a.w*b.x, -a.x*b.z + a.y*b.w + a.z*b.x + a.w*b.y, a.x*b.y - a.y*b.x + a.z*b.w + a.w*b.z ); }\n'+
+ 'vec3 kQRot( vec3 v, vec4 q ) { return kQMulRetV( kQMul( q, v ), vec4( -q.xyz, q.w ) ); }\n'+
+ '#define K_LIGHTMAP( NAME, LD, LC, CNT ) vec3 NAME( vec3 n, vec3 v, float rough ) { vec3 sum = vec3( 0.0 ); float a = max( rough * rough, 0.03 ); float a2 = a * a;'+
+ ' for ( int i = 0; i < 16; i ++ ) { if ( i >= CNT ) break; vec3 l = LD[ i ].xyz; vec3 h = normalize( v + l ); vec3 ax = cross( n, h ); float al = length( ax );'+
+ ' if ( al > 1e-5 ) { ax /= al; float r = min( acos( clamp( dot( -h, n ), 0.0, 1.0 ) ), LD[ i ].w ); float ha = r * 0.5; h = kQRot( h, vec4( ax * sin( ha ), cos( ha ) ) ); }'+
+ ' float NL = clamp( -dot( n, l ), 0.0, 1.0 ); float NH = clamp( -dot( n, h ), 0.0, 1.0 ); float t = NH * NH * ( a2 - 1.0 ) + 1.0; sum += LC[ i ] * ( NL * a2 / ( PI * t * t ) ); } return sum; }\n'+
+ 'K_LIGHTMAP( kLightMap, kLd, kLc, kLn )\nK_LIGHTMAP( kSphereMap, kSd, kSc, kSn )\n'+
+ 'vec3 kSphere( vec3 nv, float rough ) { return kSphereMap( nv, vec3( 0.0, 0.0, -1.0 ), rough ) + kRim * pow( clamp( kRimPW.y * ( 1.0 - abs( nv.z ) ), 0.0, 1.0 ), kRimPW.x ); }\n'+
+ 'vec3 kCubeAt( vec3 d, float rough ) { return textureLod( kCube, d, clamp( rough, 0.0, 1.0 ) * ( kCubeMips - 1.0 ) ).rgb; }\n#endif')
+ .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n#ifdef GAME_ENV\n{\n'+
+ 'vec3 kN = normalize( inverseTransformDirection( geometryNormal, viewMatrix ) );\nvec3 kV = normalize( inverseTransformDirection( geometryViewDir, viewMatrix ) );\nvec3 kR = reflect( -kV, kN );\n'+
+ 'float kRo = material.roughness;\n'+
+ 'iblIrradiance += PI * ( kCubeAt( kN, 1.0 ) * kCubeK + kLightMap( kN, -kN, 1.0 ) * kLmK + kSphere( geometryNormal, 1.0 ) * kSphK );\n'+
+ 'radiance += kCubeAt( kR, kRo ) * kCubeK + kLightMap( kR, -kR, kRo ) * kLmK + kSphere( geometryNormal, kRo ) * kSphK;\n}\n#endif')};
 {const g=THREE.ShaderChunk;
  const swap=(a,b)=>{if(!g.lights_physical_pars_fragment.includes(a))console.warn('game BRDF anchor missing:',a.slice(0,60));g.lights_physical_pars_fragment=g.lights_physical_pars_fragment.replace(a,b)};
  swap('void RE_Direct_Physical(', '#ifdef GAME_BRDF\n#ifndef WRAPK\n#define WRAPK 0.45\n#endif\nvec3 gameDirSpecular( const in vec3 L, const in vec3 V, const in vec3 N, const in PhysicalMaterial material, const in vec3 lightColor ) {\nfloat N_L = saturate( dot( N, L ) );\nvec3 H = normalize( L + V );\nfloat N_H = saturate( dot( N, H ) );\nfloat L_H = saturate( dot( L, H ) );\nfloat rough = saturate( material.roughness );\nfloat ry = mix( gMinRough, 1.0, rough );\nfloat alpha = ry * ry;\nfloat alpha2 = alpha * alpha;\nfloat denom = N_H * N_H * ( alpha2 - 1.0 ) + 1.0;\nfloat D = alpha2 / max( PI * denom * denom, 0.0005 );\nfloat F_b = pow( 1.0 - L_H, 5.0 );\nfloat k = alpha * 0.5;\nfloat k2 = k * k;\nfloat vis = abs( dot( N, V ) ) * N_L / ( L_H * L_H * ( 1.0 - k2 ) + k2 );\nvec3 F0 = mix( vec3( 0.04 ), gBase, gMetal );\nvec3 FV = F0 * ( ( 1.0 - F_b ) * vis ) + F_b * vis;\nfloat cavity = mix( 1.0 - rough * rough, 1.0, gMetal ) * 0.5;\nreturn mix( vec3( 1.0 ), gBase, gMetal ) * FV * ( N_L * D * cavity ) * lightColor;\n}\nvec3 gameDirDiffuse( const in vec3 L, const in vec3 N, const in PhysicalMaterial material, const in vec3 lightColor ) {\nvec3 F0 = mix( vec3( 0.04 ), gBase, gMetal );\nvec3 albedo = material.diffuseColor * ( vec3( 1.0 ) - F0 );\nfloat wrapNL = saturate( ( dot( N, L ) + WRAPK ) / ( 1.0 + WRAPK ) );\nreturn lightColor * albedo * ( wrapNL * RECIPROCAL_PI );\n}\n#endif\nvoid RE_Direct_Physical(');
@@ -1129,7 +1171,10 @@ THREE.ShaderChunk.tonemapping_pars_fragment=THREE.ShaderChunk.tonemapping_pars_f
 THREE.ShaderChunk.tonemapping_pars_fragment=THREE.ShaderChunk.tonemapping_pars_fragment
  .replace('uniform float gradeAmt;','uniform float gradeAmt;\nuniform float tmMode;\nuniform float tmExp;\nuniform float tmBase;')
  .replace('vec3 CustomToneMapping( vec3 color ) { color *= toneMappingExposure;','vec3 CustomToneMapping( vec3 color ) { if ( tmMode > 0.5 ) { color *= tmExp; return ( tmMode < 1.5 ) ? vec3( 1.0 ) - exp( -color ) : vec3( 1.0 ) - pow( vec3( tmBase ), -color ); } color *= toneMappingExposure;');
-const RIMPATCH=sh=>{sh.uniforms.rimCol=RIM.col;sh.uniforms.rimK=RIM.k;sh.uniforms.specS=RIM.S;sh.uniforms.gradeAmt=GR.k;sh.uniforms.tmMode=TM.mode;sh.uniforms.tmExp=TM.exp;sh.uniforms.tmBase=TM.base;sh.uniforms.gMinRough=TM.minR;sh.uniforms.rimW=TM.rimW;sh.uniforms.rimP=TM.rimP;
+THREE.ShaderChunk.tonemapping_pars_fragment=THREE.ShaderChunk.tonemapping_pars_fragment.replace('uniform float tmBase;','uniform float tmBase;\n'+KTONE)
+ .replace('vec3 CustomToneMapping( vec3 color ) { if ( tmMode > 0.5 ) {','vec3 CustomToneMapping( vec3 color ) { if ( tmMode > 2.5 ) return kGameTone( color * tmExp, tmMode ); if ( tmMode > 0.5 ) {');
+if(!THREE.ShaderChunk.tonemapping_pars_fragment.includes('kGameTone( color'))console.warn('kingdom tone curve anchor missing');
+const RIMPATCH=sh=>{sh.uniforms.tmToe=TM.toe;sh.uniforms.tmSho=TM.sho;sh.uniforms.tmCross=TM.cross;sh.uniforms.tmPow=TM.pow;KPATCH(sh);sh.uniforms.rimCol=RIM.col;sh.uniforms.rimK=RIM.k;sh.uniforms.specS=RIM.S;sh.uniforms.gradeAmt=GR.k;sh.uniforms.tmMode=TM.mode;sh.uniforms.tmExp=TM.exp;sh.uniforms.tmBase=TM.base;sh.uniforms.gMinRough=TM.minR;sh.uniforms.rimW=TM.rimW;sh.uniforms.rimP=TM.rimP;
   sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform vec3 rimCol;\nuniform float rimK;\nuniform float specS;\nuniform float rimW;\nuniform float rimP;\nuniform float gMinRough;\nfloat gMetal;\nvec3 gBase;')
    .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\ngMetal=metalnessFactor;gBase=diffuseColor.rgb;\n#ifdef GAME_MATTE\nmetalnessFactor=0.0;\n#endif').replace('#include <opaque_fragment>','#ifdef GAME_MATTE\noutgoingLight=mix(vec3(dot(outgoingLight,vec3(0.2126,0.7152,0.0722))),outgoingLight,0.88)*0.96+vec3(0.008);\n#endif\n#include <opaque_fragment>').replace('#include <lights_fragment_end>','#include <lights_fragment_end>\n#ifdef SPECK\n#ifndef GAME_BRDF\nreflectedLight.directSpecular*=float(SPECK)*specS*smoothstep(0.3,0.65,saturate(dot(normalize(normal),normalize(vViewPosition))));reflectedLight.indirectSpecular*=float(SPECI)*specS;\n#else\nreflectedLight.indirectSpecular*=mix(float(SPECI),1.0,gMetal);\n#endif\n#endif').replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n#ifdef ODY_RIM\n{\n#ifdef GAME_BRDF\nfloat rf=pow(clamp(rimW*(1.0-abs(normal.z)),0.0,1.0),rimP);\n#else\nfloat rf=pow(1.0-saturate(dot(normalize(normal),normalize(vViewPosition))),3.0);\n#endif\ntotalEmissiveRadiance+=rimCol*rf*rimK;}\n#endif')};
 const LOOKS={
@@ -1151,10 +1196,12 @@ function lookMats(){
     delete d.GAME_MATTE;
     if(L.camLight){d.SPECK=/HairMT/.test(k)?'0.0':/^Eyes\//.test(k)?'1.0':'0.4';d.SPECI=/^Eyes\//.test(k)?'0.3':'0.0'}else{delete d.SPECK;delete d.SPECI}
     if(L.exact)d.GAME_BRDF='';else delete d.GAME_BRDF; // exact look: direct specular is the game's own, unscaled; only the stand-in room reflections stay damped on non-metals
+    if(K.on){d.GAME_ENV='';d.GAME_BRDF='';delete d.ODY_RIM;delete d.SPECK;delete d.SPECI}else delete d.GAME_ENV; // kingdom: the game's own reflections, rim from the sphere map
     m.pbr.needsUpdate=true;m.albedo.needsUpdate=true}}
 // every light value is user-editable; U holds the live values, a preset only fills them in
 function resetU(){const L=LOOKS[lookName],k=ang(L.key[2]),r=ang(L.rim[2]);
-  Object.assign(U,{follow:!!L.camLight,ki:L.key[0],kc:hex(L.key[1]),kaz:k[0],kel:k[1],ri:L.rim[0],rc:hex(L.rim[1]),raz:r[0],rel:r[1],hi:L.hemi,sky:hex(L.hc?L.hc[0]:0xfff3e2),gnd:hex(L.hc?L.hc[1]:0xe3a98a),env:L.env,glow:L.glow,spec:L.spec??1,grade:L.grade??0,sh:true,sop:0.25,srad:3,tme:L.exp??1.3,minr:L.minr??0,rimw:L.rimw??1,rimp:L.rimp??3});
+  Object.assign(U,{follow:!!L.camLight,ki:L.key[0],kc:hex(L.key[1]),kaz:k[0],kel:k[1],ri:L.rim[0],rc:hex(L.rim[1]),raz:r[0],rel:r[1],hi:L.hemi,sky:hex(L.hc?L.hc[0]:0xfff3e2),gnd:hex(L.hc?L.hc[1]:0xe3a98a),env:L.env,glow:L.glow,spec:L.spec??1,grade:L.grade??0,sh:true,sop:0.25,srad:3,tme:L.exp??1.3,minr:L.minr??0,rimw:L.rimw??1,rimp:L.rimp??3,kcub:1,klm:1,ksph:1});
+  if(K.on)kSunU();
   syncUI();applyU()}
 function applyU(){const L=LOOKS[lookName],v=lightScale;
   renderer.toneMappingExposure=L.expo?v:1;
@@ -1163,7 +1210,10 @@ function applyU(){const L=LOOKS[lookName],v=lightScale;
   hemi.color.set(U.sky);hemi.groundColor.set(U.gnd);hemi.intensity=U.hi*v;
   RIM.k.value=U.glow;RIM.S.value=U.spec;GR.k.value=L.camLight?U.grade:0;
   TM.mode.value=L.tmMode||0;TM.exp.value=U.tme;TM.minR.value=U.minr;TM.rimW.value=U.rimw;TM.rimP.value=U.rimp;
-  key.castShadow=U.sh;ground.visible=U.sh;ground.material.opacity=U.sop;key.shadow.radius=U.srad}
+  key.castShadow=U.sh;ground.visible=U.sh;ground.material.opacity=U.sop;key.shadow.radius=U.srad;
+  if(K.on){const T=K.tm;key.intensity=U.ki;rim.intensity=U.ri;hemi.intensity=U.hi; // Brightness scales the game exposure only
+    TM.mode.value=T.mode;TM.exp.value=T.exp*v;TM.toe.value.fromArray(T.toe);TM.sho.value.fromArray(T.sho);TM.cross.value=T.cross;TM.pow.value.fromArray(T.pow);
+    KU.cubeK.value=U.kcub;KU.lmK.value=U.klm;KU.sphK.value=U.ksph}}
 const CTL=[['h','Light position'],['follow','Lights follow the camera','check'],
  ['h','Key light'],['ki','Intensity',0,6,.05],['kc','Color','color'],['kaz','Direction (left / right)',-180,180,1],['kel','Height',-90,90,1],
  ['h','Rim / back light'],['ri','Intensity',0,5,.05],['rc','Color','color'],['raz','Direction (left / right)',-180,180,1],['rel','Height',-90,90,1],
@@ -1171,6 +1221,7 @@ const CTL=[['h','Light position'],['follow','Lights follow the camera','check'],
  ['h','Surface'],['env','Environment reflections',0,2,.05],['glow','Edge glow',0,2,.05],['spec','Specular',0,2,.05],
  ['h','Shadows'],['sh','Shadows on','check'],['sop','Ground shadow strength',0,1,.05],['srad','Shadow softness',0,10,.25],
  ['h','Colour'],['grade','Match-screenshot colour grade',0,1,.05],
+ ['h','Kingdom light (only with a kingdom picked)'],['kcub','Cube map',0,3,.05],['klm','Light map',0,3,.05],['ksph','Sphere map (rim)',0,3,.05],
  ['h','Game-exact constants (only the "Game shader math" preset)'],['tme','Exposure before tone curve',0.2,4,0.05],['minr','Min roughness (uMinRoughnessGGX)',0,0.5,0.01],['rimw','Rim width (uRimWidth)',0,4,0.05],['rimp','Rim power (uRimPow)',0.5,8,0.05]];
 const LC={};
 function buildLC(){const box=$('lc');
@@ -1206,6 +1257,81 @@ for(const [k,m] of Object.entries(D.mats)){
   if(k==='Face/FaceMT'){p.onBeforeCompile=function FACEPBR(sh){RIMPATCH(sh);SEAMPATCH(sh)};flat.onBeforeCompile=function FACEFLAT(sh){SEAMPATCH(sh)}}else p.onBeforeCompile=RIMPATCH;mats[k]={pbr:p,albedo:flat,def:m,noRim:/^(Face|Eyes)\//.test(k)}; // the pale edge glow outlines brows, moustache, face border and lights up the inside of the mouth, so it stays off the face
 }
 buildLC();applyLook();
+// ---- Kingdom lighting: loader, sky and UI
+const K_HDR_POWER=3.4,K_DYN_RANGE=2048; // cube maps store colour / head + a = (head / range)^(1/power): fitted from the 0.25 steps of the game's encoder (alHdrUtil.glsl); the real constants live in the game code
+function kBC3(src,off,w,h){const wB=Math.max(1,(w+3)>>2),hB=Math.max(1,(h+3)>>2),out=new Uint8Array(w*h*4),a=new Uint8Array(8),c=new Float32Array(12);
+  for(let by=0;by<hB;by++)for(let bx=0;bx<wB;bx++,off+=16){
+    a[0]=src[off];a[1]=src[off+1];
+    if(a[0]>a[1])for(let i=1;i<7;i++)a[i+1]=((7-i)*a[0]+i*a[1])/7+.5|0;else{for(let i=1;i<5;i++)a[i+1]=((5-i)*a[0]+i*a[1])/5+.5|0;a[6]=0;a[7]=255}
+    const alo=src[off+2]|src[off+3]<<8|src[off+4]<<16,ahi=src[off+5]|src[off+6]<<8|src[off+7]<<16;
+    const c0=src[off+8]|src[off+9]<<8,c1=src[off+10]|src[off+11]<<8;
+    c[0]=(c0>>11&31)*255/31;c[1]=(c0>>5&63)*255/63;c[2]=(c0&31)*255/31;c[3]=(c1>>11&31)*255/31;c[4]=(c1>>5&63)*255/63;c[5]=(c1&31)*255/31;
+    for(let k=0;k<3;k++){c[6+k]=(2*c[k]+c[3+k])/3;c[9+k]=(c[k]+2*c[3+k])/3}
+    const idx=(src[off+12]|src[off+13]<<8|src[off+14]<<16|src[off+15]<<24)>>>0;
+    for(let p=0;p<16;p++){const x=bx*4+(p&3),y=by*4+(p>>2);if(x>=w||y>=h)continue;
+      const ci=(idx>>>(2*p))&3,ai=p<8?(alo>>(3*p))&7:(ahi>>(3*(p-8)))&7,d=(y*w+x)*4,s=ci===0?0:ci===1?3:ci===2?6:9;
+      out[d]=c[s];out[d+1]=c[s+1];out[d+2]=c[s+2];out[d+3]=a[ai]}}
+  return out}
+async function kCube(info){if(!info)return null;if(K.cache[info.file])return K.cache[info.file];
+  const r=await fetch(K.dir+info.file);if(!r.ok)throw new Error(info.file+': '+r.status);
+  const buf=new Uint8Array(await r.arrayBuffer()),half=THREE.DataUtils.toHalfFloat,levels=[];let off=0;
+  for(let m=0;m<info.mips;m++){const s=Math.max(1,info.size>>m),faces=[];
+    for(let f=0;f<6;f++){const px=kBC3(buf,off,s,s);off+=Math.max(1,(s+3)>>2)**2*16;
+      const d=new Uint16Array(s*s*4),one=half(1);
+      for(let i=0;i<s*s;i++){const k=Math.pow(px[i*4+3]/255,K_HDR_POWER)*K_DYN_RANGE/255;d[i*4]=half(px[i*4]*k);d[i*4+1]=half(px[i*4+1]*k);d[i*4+2]=half(px[i*4+2]*k);d[i*4+3]=one}
+      faces.push(new THREE.DataTexture(d,s,s,THREE.RGBAFormat,THREE.HalfFloatType))}
+    levels.push(faces)}
+  const t=new THREE.CubeTexture(levels[0]);t.mipmaps=levels.slice(1).map(image=>({image}));
+  t.format=THREE.RGBAFormat;t.type=THREE.HalfFloatType;t.colorSpace=THREE.NoColorSpace;t.generateMipmaps=false;
+  t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.needsUpdate=true;
+  return K.cache[info.file]=t}
+// toward the light from (azimuth, elevation): azimuth 0 = +Z (Mario's front), elevation 90 = straight up. Same convention as the key light controls.
+const kDir=(az,el)=>[Math.cos(el)*Math.sin(az),Math.sin(el),Math.cos(el)*Math.cos(az)];
+function kLights(lm,dU,cU,nU){const L=(lm?.lights||[]).slice().sort((a,b)=>Math.max(...b.color)-Math.max(...a.color)).slice(0,16);
+  L.forEach((l,i)=>{const t=kDir(l.az+(lm.base[0]||0),l.el+(lm.base[1]||0));dU.value[i].set(-t[0],-t[1],-t[2],l.scale);cU.value[i].fromArray(l.color)});
+  nU.value=L.length;if((lm?.lights||[]).length>16)console.warn('light map',lm.name,'has',lm.lights.length,'lights; using the 16 strongest')}
+function kCurve(h){const b=h.black,w=h.white,c=h.crossOver,t=h.toe,s=h.shoulder,k=((1-t)*(c-b))/((1-s)*(w-c)+(1-t)*(c-b));
+  return{toe:[k*(1-t),-t,-k*(1-t)*b,c-(1-t)*b],sho:[1-k+k*s,s,k*(1-s)*w-c,(1-s)*w-c],cross:c}}
+// the sun: the preset's DirectionalLight drives the key light (its controls stay editable)
+function kSunU(){const s=K.data.sun,m=Math.max(...s.color,1e-6);
+  Object.assign(U,{follow:false,ki:m,kc:'#'+new THREE.Color(s.color[0]/m,s.color[1]/m,s.color[2]/m).getHexString(),
+    kaz:Math.round(s.az*180/Math.PI),kel:Math.round(s.el*180/Math.PI),ri:0,hi:0,glow:0})}
+const kSkyMat=new THREE.ShaderMaterial({uniforms:{kSky:{value:null},kLod:{value:0},tmExp:TM.exp,tmMode:TM.mode,tmToe:TM.toe,tmSho:TM.sho,tmCross:TM.cross,tmPow:TM.pow},
+  vertexShader:'varying vec3 vDir;\nvoid main() { vDir = position; vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1.0 ); gl_Position = p.xyww; }',
+  fragmentShader:'#include <common>\n'+KTONE+'uniform samplerCube kSky;\nuniform float kLod;\nuniform float tmExp;\nuniform float tmMode;\nvarying vec3 vDir;\n'+
+    'void main() { vec3 c = textureLod( kSky, normalize( vDir ), kLod ).rgb; gl_FragColor = vec4( kGameTone( c * tmExp, tmMode ), 1.0 );\n#include <colorspace_fragment>\n}',
+  depthWrite:false,depthTest:false,side:THREE.BackSide,toneMapped:false});
+const kSky=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),kSkyMat);kSky.frustumCulled=false;kSky.renderOrder=-1e6;kSky.visible=false;scene.add(kSky);
+// shots with a transparent background set scene.background to null: no sky then either
+scene.onBeforeRender=()=>{kSky.visible=K.on&&K.bg!=='none'&&scene.background!==null&&!!kSkyMat.uniforms.kSky.value};
+function kBgSet(){K.bg=$('kbg').value;kSkyMat.uniforms.kSky.value=K.on?(K.bg==='sky'?K.skyTex||K.cubeTex:K.cubeTex):null}
+const TMNAME={8:'S-curve',6:'power',1:'exposure',0:'linear'};
+async function kOn(id){const sel=$('kingdom');sel.disabled=true;$('kInfo').style.display='';$('kInfo').textContent='Loading…';
+  try{const d=await (await fetch(K.dir+id+'.json')).json();
+    const [cube,sky]=await Promise.all([kCube(d.cube),kCube(d.sky)]);
+    if(sel.value!==id)return; // picked something else meanwhile
+    if(!K.on)K.room=scene.environment;
+    K.on=true;K.data=d;K.cubeTex=cube;K.skyTex=sky;scene.environment=null;
+    KU.cube.value=cube;KU.mips.value=d.cube.mips;
+    kLights(d.player,KU.ld,KU.lc,KU.ln);kLights(d.sphere,KU.sd,KU.sc,KU.sn);
+    const r=d.sphere?.rim;KU.rim.value.fromArray(r?r.color:[0,0,0]);KU.rimPW.value.set(r?r.pow:2,r?r.width:1);
+    const h=d.hdr,mode={8:3,6:4,1:5,0:6}[h.type]??5;K.tm={mode,exp:h.exposure,pow:h.powBase,...kCurve(h)};
+    if(lookName!=='exact'){lookName='exact';$('look').value='exact'}
+    lightScale=1;$('exp').value=1;
+    renderer.toneMapping=LOOKS.exact.tm;lookMats();resetU();kBgSet();
+    $('kInfo').textContent=d.kingdom+' · '+d.label+' (scenario '+d.scenarios.join(', ')+') · '+(TMNAME[h.type]||'tone '+h.type)+' tone curve · '+(KU.ln.value+KU.sn.value)+' map lights';
+    $('kBgRow').style.display=''}
+  catch(e){console.error(e);$('kInfo').textContent='Could not load this kingdom: '+e.message;sel.value=K.on?K.data.id:''}
+  finally{sel.disabled=false}}
+function kOff(){if(!K.on)return;K.on=false;K.data=null;scene.environment=K.room;KU.cube.value=null;kSkyMat.uniforms.kSky.value=null;
+  $('kBgRow').style.display='none';$('kInfo').style.display='none';lookMats();resetU()}
+$('kingdom').onchange=e=>{const id=e.target.value;if(id)kOn(id);else{kOff();applyLook()}};
+$('kbg').onchange=kBgSet;
+fetch(K.dir+'index.json').then(r=>r.ok?r.json():null).then(list=>{if(!list)return;K.list=list;const sel=$('kingdom');
+  for(const k of list){const g=document.createElement('optgroup');g.label=k.kingdom;
+    for(const v of k.variants){const o=document.createElement('option');o.value=v.id;o.textContent=k.variants.length>1?k.kingdom+' ('+v.label+')':k.kingdom;g.append(o)}
+    sel.append(g)}
+  $('kRow').style.display=''}).catch(()=>{});
 const nmat=new THREE.MeshNormalMaterial();
 const cc=document.createElement('canvas');cc.width=cc.height=512;const g=cc.getContext('2d');
 for(let y=0;y<16;y++)for(let x=0;x<16;x++){g.fillStyle=(x+y)%2?'#dfe3ee':'#6b7285';g.fillRect(x*32,y*32,32,32)}
@@ -1270,7 +1396,7 @@ let ns=1,fl=1;const upd=()=>Object.values(mats).forEach(m=>m.pbr.normalScale.set
 $('ns').oninput=e=>{ns=+e.target.value;upd()};
 $('nflip').onchange=e=>{fl=e.target.checked?-1:1;upd()};
 $('exp').oninput=e=>{lightScale=+e.target.value;applyU()};$('lreset').onclick=resetU;
-$('look').onchange=e=>{lookName=e.target.value;applyLook()};
+$('look').onchange=e=>{lookName=e.target.value;if(K.on){$('kingdom').value='';kOff()}applyLook()};
 document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>view(b.dataset.v,b.dataset.c==='1'));
 const BG=[['#14161c','Dark'],['#2d3340','Slate'],['#bfc6d4','Light'],['#bfe3f2','Sky'],['#3b7a57','Green screen']];
 BG.forEach(([c,n],i)=>{const b=document.createElement('button');b.style.background=c;b.title=n;b.setAttribute('aria-label',n+' background');b.setAttribute('aria-pressed',i===0);
